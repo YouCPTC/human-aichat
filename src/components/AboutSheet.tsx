@@ -1,7 +1,9 @@
 import React, {useRef, useState} from 'react';
-import {ShieldCheck, Sliders, X, KeyRound} from 'lucide-react';
+import {Compass, KeyRound, RotateCcw, ShieldCheck, Sliders, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {LocalIdentity} from '../types';
+import {TiltPreferences, TiltSensorSource} from '../hooks/useDeviceTilt';
+import {TiltSurface} from './TiltSurface';
 
 export const APP_VERSION = 'v1.0.0';
 
@@ -12,7 +14,19 @@ interface AboutSheetProps {
   devUnlocked: boolean;
   onUnlockDev: () => void;
   onOpenDevSettings: () => void;
+  tiltPref: TiltPreferences;
+  onChangeTiltPref: (next: TiltPreferences) => void;
+  tiltSensorSource: TiltSensorSource;
+  needsGyroPermission: boolean;
+  onRequestGyroPermission: () => void;
+  onRecalibrateTilt: () => void;
 }
+
+const INTENSITY_OPTIONS = [
+  {value: 0.6, label: '柔和'},
+  {value: 1.0, label: '标准'},
+  {value: 1.5, label: '立体'},
+];
 
 export const AboutSheet: React.FC<AboutSheetProps> = ({
   open,
@@ -21,6 +35,12 @@ export const AboutSheet: React.FC<AboutSheetProps> = ({
   devUnlocked,
   onUnlockDev,
   onOpenDevSettings,
+  tiltPref,
+  onChangeTiltPref,
+  tiltSensorSource,
+  needsGyroPermission,
+  onRequestGyroPermission,
+  onRecalibrateTilt,
 }) => {
   const [tapHint, setTapHint] = useState<string | null>(null);
   const tapCountRef = useRef(0);
@@ -55,6 +75,13 @@ export const AboutSheet: React.FC<AboutSheetProps> = ({
     }
   };
 
+  const sensorLabel =
+    !tiltPref.enabled
+      ? '已关闭'
+      : tiltSensorSource === 'gyro'
+      ? '设备陀螺仪实时响应'
+      : '跟随视角轻量响应';
+
   return (
     <AnimatePresence>
       {open && (
@@ -78,107 +105,206 @@ export const AboutSheet: React.FC<AboutSheetProps> = ({
               {/* Mobile bottom sheet drag handle */}
               <div className="mx-auto mb-5 h-1.5 w-10 rounded-full bg-white/15 sm:hidden" />
 
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#FFD580]/25 bg-[#2C2415]">
-                  <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none">
-                    <rect
-                      x="3"
-                      y="4"
-                      width="18"
-                      height="16"
-                      rx="5"
-                      stroke="#FFD580"
-                      strokeWidth="1.8"
-                    />
-                    <circle cx="9.2" cy="12" r="2" fill="#FFD580" />
-                    <circle cx="14.8" cy="12" r="2" fill="#FFD580" />
-                    <path d="M11.2 12H12.8" stroke="#FFD580" strokeWidth="1.6" strokeLinecap="round" />
-                  </svg>
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold text-[#F5F2EC]">直连信使</h2>
-                  <p className="mt-0.5 text-xs text-[#A6A095]">零配置端到端加密对话与文件直传</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="关闭关于面板"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-[#A6A095] transition-colors hover:bg-white/6 hover:text-[#F5F2EC]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] p-4">
-                <div className="flex items-center gap-2.5 text-sm font-medium text-[#F5F2EC]">
-                  <ShieldCheck className="h-4 w-4 text-[#FFD580]" />
-                  <span>隐私与安全承诺</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-[#A6A095]">
-                  免注册、免登录，所有对话记录与接收文件仅保存在您的设备本地。连接建立时自动校验双方公钥指纹，传输过程全程端到端加密，私钥不以明文形式存储。
-                </p>
-              </div>
-
-              {identity && (
-                <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] p-4">
-                  <div className="flex items-center gap-2.5 text-xs font-medium text-[#A6A095]">
-                    <KeyRound className="h-3.5 w-3.5 text-[#FFD580]" />
-                    <span>本机安全指纹</span>
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#FFD580]/25 bg-[#2C2415]">
+                    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none">
+                      <rect
+                        x="3"
+                        y="4"
+                        width="18"
+                        height="16"
+                        rx="5"
+                        stroke="#FFD580"
+                        strokeWidth="1.8"
+                      />
+                      <circle cx="9.2" cy="12" r="2" fill="#FFD580" />
+                      <circle cx="14.8" cy="12" r="2" fill="#FFD580" />
+                      <path
+                        d="M11.2 12H12.8"
+                        stroke="#FFD580"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                      />
+                    </svg>
                   </div>
-                  <div className="mt-1.5 font-mono text-xs tracking-wider text-[#F5F2EC] tabular-nums">
-                    {identity.fingerprint}
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#F5F2EC]">直连信使</h2>
+                    <p className="mt-0.5 text-xs text-[#A6A095]">零配置端到端加密对话与文件直传</p>
                   </div>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="关闭关于面板"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-[#A6A095] transition-colors hover:bg-white/6 hover:text-[#F5F2EC]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
 
-              {/* Version tap row (7 consecutive taps unlocks Developer Mode) */}
-              <motion.button
-                type="button"
-                whileTap={{scale: 0.985}}
-                onClick={handleVersionTap}
-                className="flex w-full min-h-[52px] items-center justify-between rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] px-4 py-3 text-left transition-colors hover:bg-[#2A2824]"
-              >
-                <span className="text-sm text-[#A6A095]">版本号</span>
-                <div className="flex items-center gap-2">
-                  <AnimatePresence mode="wait">
-                    {tapHint && (
-                      <motion.span
-                        key={tapHint}
-                        initial={{opacity: 0, x: 6}}
-                        animate={{opacity: 1, x: 0}}
-                        exit={{opacity: 0, x: -6}}
-                        className="text-xs text-[#FFD580]"
+              <div className="mt-6 space-y-3">
+                {/* Spatial 3D Tilt Preference Card */}
+                <TiltSurface maxDeg={7.5} shiftPx={2.8} depth={1.05} className="rounded-2xl">
+                  <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <Compass className="h-4 w-4 text-[#FFD580]" />
+                        <div>
+                          <div className="text-sm font-medium text-[#F5F2EC]">空间立体倾斜</div>
+                          <div className="text-[11px] text-[#A6A095]">{sensorLabel}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={tiltPref.enabled}
+                        onClick={() =>
+                          onChangeTiltPref({...tiltPref, enabled: !tiltPref.enabled})
+                        }
+                        className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                          tiltPref.enabled ? 'bg-[#FFD580]' : 'bg-white/15'
+                        }`}
                       >
-                        {tapHint}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                  <span className="font-mono text-sm font-medium text-[#F5F2EC] tabular-nums">
-                    {APP_VERSION}
-                  </span>
-                </div>
-              </motion.button>
+                        <motion.span
+                          layout
+                          transition={{type: 'spring', stiffness: 520, damping: 32}}
+                          className={`absolute top-1 h-5 w-5 rounded-full ${
+                            tiltPref.enabled
+                              ? 'right-1 bg-[#1C1504]'
+                              : 'left-1 bg-[#D6D1C7]'
+                          }`}
+                        />
+                      </button>
+                    </div>
 
-              {devUnlocked && (
+                    {tiltPref.enabled && (
+                      <div className="mt-3.5 space-y-2.5 border-t border-[#FFF5E1]/8 pt-3">
+                        <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#181715] p-1">
+                          {INTENSITY_OPTIONS.map((opt) => {
+                            const active = Math.abs(tiltPref.intensity - opt.value) < 0.15;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() =>
+                                  onChangeTiltPref({...tiltPref, intensity: opt.value})
+                                }
+                                className={`relative min-h-[32px] rounded-lg text-xs font-medium transition-colors ${
+                                  active
+                                    ? 'text-[#1C1504]'
+                                    : 'text-[#A6A095] hover:text-[#F5F2EC]'
+                                }`}
+                              >
+                                {active && (
+                                  <motion.span
+                                    layoutId="tilt-intensity-pill"
+                                    transition={{type: 'spring', stiffness: 460, damping: 34}}
+                                    className="absolute inset-0 rounded-lg bg-[#FFD580]"
+                                  />
+                                )}
+                                <span className="relative z-10">{opt.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {needsGyroPermission && (
+                            <motion.button
+                              type="button"
+                              whileTap={{scale: 0.96}}
+                              onClick={onRequestGyroPermission}
+                              className="flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2C2415] px-3 text-xs font-medium text-[#FFD580] hover:bg-[#3A2F1B]"
+                            >
+                              <Compass className="h-3.5 w-3.5" />
+                              <span>授权设备陀螺仪</span>
+                            </motion.button>
+                          )}
+                          <motion.button
+                            type="button"
+                            whileTap={{scale: 0.96}}
+                            onClick={onRecalibrateTilt}
+                            className="flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#FFF5E1]/10 bg-[#181715] px-3 text-xs font-medium text-[#CFC8BC] hover:text-[#F5F2EC]"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>校准握持角度</span>
+                          </motion.button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </TiltSurface>
+
+                <TiltSurface maxDeg={6} shiftPx={2} depth={0.85} className="rounded-2xl">
+                  <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] p-4">
+                    <div className="flex items-center gap-2.5 text-sm font-medium text-[#F5F2EC]">
+                      <ShieldCheck className="h-4 w-4 text-[#FFD580]" />
+                      <span>隐私与安全承诺</span>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[#A6A095]">
+                      免注册、免登录，所有对话记录与接收文件仅保存在您的设备本地。连接建立时自动校验双方公钥指纹，传输过程全程端到端加密，私钥不以明文形式存储。
+                    </p>
+                  </div>
+                </TiltSurface>
+
+                {identity && (
+                  <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] p-4">
+                    <div className="flex items-center gap-2.5 text-xs font-medium text-[#A6A095]">
+                      <KeyRound className="h-3.5 w-3.5 text-[#FFD580]" />
+                      <span>本机安全指纹</span>
+                    </div>
+                    <div className="mt-1.5 font-mono text-xs tracking-wider text-[#F5F2EC] tabular-nums">
+                      {identity.fingerprint}
+                    </div>
+                  </div>
+                )}
+
+                {/* Version tap row (7 consecutive taps unlocks Developer Mode) */}
                 <motion.button
                   type="button"
-                  initial={{opacity: 0, y: 6}}
-                  animate={{opacity: 1, y: 0}}
-                  whileTap={{scale: 0.98}}
-                  onClick={() => {
-                    onClose();
-                    onOpenDevSettings();
-                  }}
-                  className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#FFD580] px-4 py-3 text-sm font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0]"
+                  whileTap={{scale: 0.985}}
+                  onClick={handleVersionTap}
+                  className="flex w-full min-h-[52px] items-center justify-between rounded-2xl border border-[#FFF5E1]/8 bg-[#22211E] px-4 py-3 text-left transition-colors hover:bg-[#2A2824]"
                 >
-                  <Sliders className="h-4 w-4" />
-                  <span>打开开发者设置</span>
+                  <span className="text-sm text-[#A6A095]">版本号</span>
+                  <div className="flex items-center gap-2">
+                    <AnimatePresence mode="wait">
+                      {tapHint && (
+                        <motion.span
+                          key={tapHint}
+                          initial={{opacity: 0, x: 6}}
+                          animate={{opacity: 1, x: 0}}
+                          exit={{opacity: 0, x: -6}}
+                          className="text-xs text-[#FFD580]"
+                        >
+                          {tapHint}
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                    <span className="font-mono text-sm font-medium text-[#F5F2EC] tabular-nums">
+                      {APP_VERSION}
+                    </span>
+                  </div>
                 </motion.button>
-              )}
-            </div>
+
+                {devUnlocked && (
+                  <motion.button
+                    type="button"
+                    initial={{opacity: 0, y: 6}}
+                    animate={{opacity: 1, y: 0}}
+                    whileTap={{scale: 0.98}}
+                    onClick={() => {
+                      onClose();
+                      onOpenDevSettings();
+                    }}
+                    className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#FFD580] px-4 py-3 text-sm font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0]"
+                  >
+                    <Sliders className="h-4 w-4" />
+                    <span>打开开发者设置</span>
+                  </motion.button>
+                )}
+              </div>
             </div>
           </motion.div>
         </motion.div>

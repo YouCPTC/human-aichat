@@ -22,6 +22,9 @@
   --font-display: 'Plus Jakarta Sans', 'Noto Sans SC', system-ui, sans-serif;
   --font-body: 'DM Sans', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --tilt-x: 0;
+  --tilt-y: 0;
+  --tilt-intensity: 1;
 }
 
 @layer base {
@@ -184,7 +187,43 @@
   font-weight: 600;
 }
 
+/* Spatial 3D tilt driven by hardware DeviceOrientation or desktop pointer parallax */
+.tilt-surface {
+  --card-max-deg: 7deg;
+  --card-shift-px: 3px;
+  transform: perspective(920px)
+    rotateX(calc(var(--tilt-y, 0) * var(--card-max-deg) * var(--tilt-intensity, 1) * -1))
+    rotateY(calc(var(--tilt-x, 0) * var(--card-max-deg) * var(--tilt-intensity, 1)))
+    translate3d(
+      calc(var(--tilt-x, 0) * var(--card-shift-px) * var(--tilt-intensity, 1)),
+      calc(var(--tilt-y, 0) * var(--card-shift-px) * var(--tilt-intensity, 1)),
+      0
+    );
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.tilt-glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: calc(var(--tilt-intensity, 1) * 0.85);
+  background: radial-gradient(
+    circle at calc(50% - var(--tilt-x, 0) * 38%) calc(50% - var(--tilt-y, 0) * 38%),
+    rgba(255, 213, 128, 0.11) 0%,
+    rgba(255, 213, 128, 0.03) 34%,
+    transparent 68%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .tilt-surface {
+    transform: none !important;
+  }
+  .tilt-glare {
+    display: none;
+  }
   *,
   *::before,
   *::after {

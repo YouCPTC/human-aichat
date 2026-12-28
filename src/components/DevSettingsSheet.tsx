@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {DevLogEntry, DevSettings, RouteMode, StunProbeSummary, ViewRole} from '../types';
+import {TiltSurface} from './TiltSurface';
 
 interface DevSettingsSheetProps {
   open: boolean;
@@ -211,57 +212,61 @@ export const DevSettingsSheet: React.FC<DevSettingsSheetProps> = ({
                       </p>
 
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <motion.button
-                          type="button"
-                          whileTap={{scale: 0.985}}
-                          onClick={() => setViewRole('user')}
-                          className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
-                            settings.viewRole === 'user'
-                              ? 'border-[#FFD580]/55 bg-[#2C2415]'
-                              : 'border-[#FFF5E1]/8 bg-[#201F1C] hover:bg-[#272522]'
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between">
-                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-black/25 text-[#FFD580]">
-                              <UserRound className="h-4.5 w-4.5" />
-                            </span>
-                            {settings.viewRole === 'user' && (
-                              <span className="text-xs font-medium text-[#FFD580]">当前启用</span>
-                            )}
-                          </div>
-                          <div className="mt-3 text-sm font-semibold text-[#F5F2EC]">
-                            用户端视图（侧重浏览）
-                          </div>
-                          <p className="mt-1 text-xs leading-relaxed text-[#A6A095]">
-                            沉浸式 AI 阅读界面，支持配置对话参数（风格、创意度、系统提示词）并实时同步给对方。
-                          </p>
-                        </motion.button>
+                        <TiltSurface maxDeg={8.5} shiftPx={3.2} depth={0.95} className="rounded-2xl">
+                          <motion.button
+                            type="button"
+                            whileTap={{scale: 0.985}}
+                            onClick={() => setViewRole('user')}
+                            className={`flex h-full w-full flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
+                              settings.viewRole === 'user'
+                                ? 'border-[#FFD580]/55 bg-[#2C2415]'
+                                : 'border-[#FFF5E1]/8 bg-[#201F1C] hover:bg-[#272522]'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between">
+                              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-black/25 text-[#FFD580]">
+                                <UserRound className="h-4.5 w-4.5" />
+                              </span>
+                              {settings.viewRole === 'user' && (
+                                <span className="text-xs font-medium text-[#FFD580]">当前启用</span>
+                              )}
+                            </div>
+                            <div className="mt-3 text-sm font-semibold text-[#F5F2EC]">
+                              用户端视图（侧重浏览）
+                            </div>
+                            <p className="mt-1 text-xs leading-relaxed text-[#A6A095]">
+                              沉浸式 AI 阅读界面，支持配置对话参数（风格、创意度、系统提示词）并实时同步给对方。
+                            </p>
+                          </motion.button>
+                        </TiltSurface>
 
-                        <motion.button
-                          type="button"
-                          whileTap={{scale: 0.985}}
-                          onClick={() => setViewRole('ai')}
-                          className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
-                            settings.viewRole === 'ai'
-                              ? 'border-[#FFD580]/55 bg-[#2C2415]'
-                              : 'border-[#FFF5E1]/8 bg-[#201F1C] hover:bg-[#272522]'
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between">
-                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-black/25 text-[#FFD580]">
-                              <Sparkles className="h-4.5 w-4.5" />
-                            </span>
-                            {settings.viewRole === 'ai' && (
-                              <span className="text-xs font-medium text-[#FFD580]">当前启用</span>
-                            )}
-                          </div>
-                          <div className="mt-3 text-sm font-semibold text-[#F5F2EC]">
-                            AI 端视图（侧重回复）
-                          </div>
-                          <p className="mt-1 text-xs leading-relaxed text-[#A6A095]">
-                            实时查看对方 AI 参数与来信焦点，配备 Markdown 预览工具栏，支持发送系统小字与修改对方输入框灰字。
-                          </p>
-                        </motion.button>
+                        <TiltSurface maxDeg={8.5} shiftPx={3.2} depth={1.18} className="rounded-2xl">
+                          <motion.button
+                            type="button"
+                            whileTap={{scale: 0.985}}
+                            onClick={() => setViewRole('ai')}
+                            className={`flex h-full w-full flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
+                              settings.viewRole === 'ai'
+                                ? 'border-[#FFD580]/55 bg-[#2C2415]'
+                                : 'border-[#FFF5E1]/8 bg-[#201F1C] hover:bg-[#272522]'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between">
+                              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-black/25 text-[#FFD580]">
+                                <Sparkles className="h-4.5 w-4.5" />
+                              </span>
+                              {settings.viewRole === 'ai' && (
+                                <span className="text-xs font-medium text-[#FFD580]">当前启用</span>
+                              )}
+                            </div>
+                            <div className="mt-3 text-sm font-semibold text-[#F5F2EC]">
+                              AI 端视图（侧重回复）
+                            </div>
+                            <p className="mt-1 text-xs leading-relaxed text-[#A6A095]">
+                              实时查看对方 AI 参数与来信焦点，配备 Markdown 预览工具栏，支持发送系统小字与修改对方输入框灰字。
+                            </p>
+                          </motion.button>
+                        </TiltSurface>
                       </div>
                     </section>
 

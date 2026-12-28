@@ -49,6 +49,13 @@ import {ChatWorkspace} from './components/ChatWorkspace';
 import {DevSettingsSheet} from './components/DevSettingsSheet';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {StatusIndicator} from './components/StatusIndicator';
+import {TiltSurface} from './components/TiltSurface';
+import {
+  loadTiltPreferences,
+  saveTiltPreferences,
+  TiltPreferences,
+  useDeviceTilt,
+} from './hooks/useDeviceTilt';
 
 const LONG_PRESS_MS = 5000;
 
@@ -72,6 +79,15 @@ export default function App() {
   const [remoteParamsPulseKey, setRemoteParamsPulseKey] = useState(0);
   const [remotePlaceholder, setRemotePlaceholder] = useState('');
   const [lastSentPlaceholder, setLastSentPlaceholder] = useState('');
+
+  // Spatial 3D tilt preference & hardware sensor
+  const [tiltPref, setTiltPref] = useState<TiltPreferences>(() => loadTiltPreferences());
+  const {
+    sensorSource: tiltSensorSource,
+    needsGyroPermission,
+    requestGyroPermission,
+    recalibrate: recalibrateTilt,
+  } = useDeviceTilt(tiltPref);
 
   // Drawers / sheets / micro-UI state
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -111,6 +127,10 @@ export default function App() {
   useEffect(() => {
     userParamsRef.current = userParams;
   }, [userParams]);
+
+  useEffect(() => {
+    saveTiltPreferences(tiltPref);
+  }, [tiltPref]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -599,7 +619,8 @@ export default function App() {
 
       {/* My API-Key Style Token */}
       <div className="shrink-0 space-y-3 border-b border-[#FFF5E1]/8 p-4">
-        <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#1E1D1A] p-3">
+        <TiltSurface maxDeg={7} shiftPx={2.5} depth={0.95} className="rounded-2xl">
+          <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#1E1D1A] p-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#A6A095]">
               <KeyRound className="h-3.5 w-3.5 text-[#FFD580]" />
@@ -648,7 +669,8 @@ export default function App() {
               <span>{sidebarCopied ? '已复制' : '复制'}</span>
             </motion.button>
           </div>
-        </div>
+          </div>
+        </TiltSurface>
 
         {/* Connect Form */}
         <form
@@ -967,6 +989,19 @@ export default function App() {
         devUnlocked={devSettings.unlocked}
         onUnlockDev={unlockDeveloperMode}
         onOpenDevSettings={() => setDevSheetOpen(true)}
+        tiltPref={tiltPref}
+        onChangeTiltPref={setTiltPref}
+        tiltSensorSource={tiltSensorSource}
+        needsGyroPermission={needsGyroPermission}
+        onRequestGyroPermission={() => {
+          void requestGyroPermission().then((ok) => {
+            showToast(ok ? '已启用设备陀螺仪立体倾斜' : '未获得陀螺仪权限，继续使用视角响应');
+          });
+        }}
+        onRecalibrateTilt={() => {
+          recalibrateTilt();
+          showToast('已重新校准当前握持基准角度');
+        }}
       />
 
       <DevSettingsSheet

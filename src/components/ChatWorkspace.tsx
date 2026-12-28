@@ -36,6 +36,7 @@ import {maskApiToken} from '../services/crypto';
 import {FileTransferCard} from './FileTransferCard';
 import {MarkdownMessage} from './MarkdownMessage';
 import {MODEL_PRESET_LABELS, VERBOSITY_LABELS} from './ChatParamsPopover';
+import {TiltSurface} from './TiltSurface';
 
 interface ChatWorkspaceProps {
   identity: LocalIdentity | null;
@@ -314,76 +315,80 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     className="m3-scroll mt-2.5 grid max-h-[30dvh] grid-cols-1 gap-2.5 overflow-y-auto overscroll-contain touch-pan-y sm:grid-cols-2"
                   >
                     {/* Remote User AI Parameters Panel */}
-                    <motion.div
-                      key={`params-${remoteParamsPulseKey}`}
-                      initial={{borderColor: 'rgba(255, 213, 128, 0.48)'}}
-                      animate={{borderColor: 'rgba(255, 245, 225, 0.08)'}}
-                      transition={{duration: 0.9}}
-                      className="rounded-2xl border bg-[#1D1C19] p-3"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-[#A6A095]">
-                        <span>对方当前对话参数</span>
-                        {remoteChatParams && (
-                          <span className="font-mono text-[#FFD580] tabular-nums">
-                            T={remoteChatParams.temperature.toFixed(1)}
-                          </span>
-                        )}
-                      </div>
-                      {remoteChatParams ? (
-                        <div className="mt-1.5 space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#F5F2EC]">
-                            <span>{MODEL_PRESET_LABELS[remoteChatParams.modelPreset].name}</span>
-                            <span className="text-[#736E66]">·</span>
-                            <span>篇幅{VERBOSITY_LABELS[remoteChatParams.verbosity]}</span>
-                            {remoteChatParams.deepThink && (
-                              <>
-                                <span className="text-[#736E66]">·</span>
-                                <span className="text-[#FFD580]">深度思考</span>
-                              </>
-                            )}
-                            {remoteChatParams.preferCode && (
-                              <>
-                                <span className="text-[#736E66]">·</span>
-                                <span className="text-[#FFD580]">偏好代码</span>
-                              </>
-                            )}
-                          </div>
-                          {remoteChatParams.systemPrompt.trim() && (
-                            <p className="line-clamp-2 text-[11.5px] leading-relaxed text-[#A6A095]">
-                              提示词：{remoteChatParams.systemPrompt}
-                            </p>
+                    <TiltSurface maxDeg={7.5} shiftPx={3} depth={0.92} className="rounded-2xl">
+                      <motion.div
+                        key={`params-${remoteParamsPulseKey}`}
+                        initial={{borderColor: 'rgba(255, 213, 128, 0.48)'}}
+                        animate={{borderColor: 'rgba(255, 245, 225, 0.08)'}}
+                        transition={{duration: 0.9}}
+                        className="h-full rounded-2xl border bg-[#1D1C19] p-3"
+                      >
+                        <div className="flex items-center justify-between text-[11px] text-[#A6A095]">
+                          <span>对方当前对话参数</span>
+                          {remoteChatParams && (
+                            <span className="font-mono text-[#FFD580] tabular-nums">
+                              T={remoteChatParams.temperature.toFixed(1)}
+                            </span>
                           )}
                         </div>
-                      ) : (
-                        <p className="mt-1.5 text-xs text-[#736E66]">
-                          对方在用户端调整风格、创意度或系统提示词后将实时显示于此
-                        </p>
-                      )}
-                    </motion.div>
+                        {remoteChatParams ? (
+                          <div className="mt-1.5 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#F5F2EC]">
+                              <span>{MODEL_PRESET_LABELS[remoteChatParams.modelPreset].name}</span>
+                              <span className="text-[#736E66]">·</span>
+                              <span>篇幅{VERBOSITY_LABELS[remoteChatParams.verbosity]}</span>
+                              {remoteChatParams.deepThink && (
+                                <>
+                                  <span className="text-[#736E66]">·</span>
+                                  <span className="text-[#FFD580]">深度思考</span>
+                                </>
+                              )}
+                              {remoteChatParams.preferCode && (
+                                <>
+                                  <span className="text-[#736E66]">·</span>
+                                  <span className="text-[#FFD580]">偏好代码</span>
+                                </>
+                              )}
+                            </div>
+                            {remoteChatParams.systemPrompt.trim() && (
+                              <p className="line-clamp-2 text-[11.5px] leading-relaxed text-[#A6A095]">
+                                提示词：{remoteChatParams.systemPrompt}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="mt-1.5 text-xs text-[#736E66]">
+                            对方在用户端调整风格、创意度或系统提示词后将实时显示于此
+                          </p>
+                        )}
+                      </motion.div>
+                    </TiltSurface>
 
                     {/* Latest Incoming Prompt Spotlight */}
-                    <div className="flex flex-col justify-between rounded-2xl border border-[#FFF5E1]/8 bg-[#1D1C19] p-3">
-                      <div className="flex items-center justify-between text-[11px] text-[#A6A095]">
-                        <span>最新来信焦点</span>
-                        {latestIncomingPrompt && (
-                          <button
-                            type="button"
-                            onClick={handleQuoteLatest}
-                            className="flex items-center gap-1 text-[#FFD580] hover:underline"
-                          >
-                            <MessageSquareQuote className="h-3 w-3" />
-                            <span>引用</span>
-                          </button>
+                    <TiltSurface maxDeg={7.5} shiftPx={3} depth={1.18} className="rounded-2xl">
+                      <div className="flex h-full flex-col justify-between rounded-2xl border border-[#FFF5E1]/8 bg-[#1D1C19] p-3">
+                        <div className="flex items-center justify-between text-[11px] text-[#A6A095]">
+                          <span>最新来信焦点</span>
+                          {latestIncomingPrompt && (
+                            <button
+                              type="button"
+                              onClick={handleQuoteLatest}
+                              className="flex items-center gap-1 text-[#FFD580] hover:underline"
+                            >
+                              <MessageSquareQuote className="h-3 w-3" />
+                              <span>引用</span>
+                            </button>
+                          )}
+                        </div>
+                        {latestIncomingPrompt ? (
+                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#F5F2EC]">
+                            {latestIncomingPrompt.content}
+                          </p>
+                        ) : (
+                          <p className="mt-1.5 text-xs text-[#736E66]">等待对方发来第一条消息…</p>
                         )}
                       </div>
-                      {latestIncomingPrompt ? (
-                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#F5F2EC]">
-                          {latestIncomingPrompt.content}
-                        </p>
-                      ) : (
-                        <p className="mt-1.5 text-xs text-[#736E66]">等待对方发来第一条消息…</p>
-                      )}
-                    </div>
+                    </TiltSurface>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -468,7 +473,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
               {/* Inline My API Key Card */}
               {identity && (
-                <div className="mt-7 w-full rounded-3xl border border-[#FFF5E1]/10 bg-[#191816] p-4 text-left">
+                <TiltSurface maxDeg={8} shiftPx={3.5} depth={1.1} className="mt-7 w-full rounded-3xl">
+                  <div className="w-full rounded-3xl border border-[#FFF5E1]/10 bg-[#191816] p-4 text-left">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-medium text-[#A6A095]">
                       <KeyRound className="h-3.5 w-3.5 text-[#FFD580]" />
@@ -535,7 +541,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       </motion.button>
                     </form>
                   )}
-                </div>
+                  </div>
+                </TiltSurface>
               )}
             </motion.div>
           ) : (

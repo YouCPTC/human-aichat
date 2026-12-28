@@ -2,6 +2,7 @@ import React from 'react';
 import {SlidersHorizontal, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {ModelPreset, UserChatParams, VerbosityLevel} from '../types';
+import {TiltSurface} from './TiltSurface';
 
 export const MODEL_PRESET_LABELS: Record<ModelPreset, {name: string; desc: string}> = {
   standard: {name: '均衡模式', desc: '兼顾速度与条理'},
@@ -78,32 +79,40 @@ export const ChatParamsPopover: React.FC<ChatParamsPopoverProps> = ({
               {/* Model Preset */}
               <div>
                 <label className="block text-xs font-medium text-[#A6A095]">响应风格</label>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {(Object.keys(MODEL_PRESET_LABELS) as ModelPreset[]).map((key) => {
+                <div className="mt-2 grid grid-cols-2 gap-2.5">
+                  {(Object.keys(MODEL_PRESET_LABELS) as ModelPreset[]).map((key, idx) => {
                     const active = params.modelPreset === key;
+                    const depth = 0.9 + (idx % 2) * 0.22 + (idx >= 2 ? 0.14 : 0);
                     return (
-                      <motion.button
+                      <TiltSurface
                         key={key}
-                        type="button"
-                        whileTap={{scale: 0.97}}
-                        onClick={() => onChange({...params, modelPreset: key})}
-                        className={`rounded-2xl border p-3 text-left transition-colors ${
-                          active
-                            ? 'border-[#FFD580]/55 bg-[#2C2415]'
-                            : 'border-[#FFF5E1]/8 bg-[#23221F] hover:bg-[#2B2925]'
-                        }`}
+                        maxDeg={8.5}
+                        shiftPx={3}
+                        depth={depth}
+                        className="rounded-2xl"
                       >
-                        <div
-                          className={`text-xs font-semibold ${
-                            active ? 'text-[#FFD580]' : 'text-[#F5F2EC]'
+                        <motion.button
+                          type="button"
+                          whileTap={{scale: 0.97}}
+                          onClick={() => onChange({...params, modelPreset: key})}
+                          className={`h-full w-full rounded-2xl border p-3 text-left transition-colors ${
+                            active
+                              ? 'border-[#FFD580]/55 bg-[#2C2415]'
+                              : 'border-[#FFF5E1]/8 bg-[#23221F] hover:bg-[#2B2925]'
                           }`}
                         >
-                          {MODEL_PRESET_LABELS[key].name}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-[#A6A095]">
-                          {MODEL_PRESET_LABELS[key].desc}
-                        </div>
-                      </motion.button>
+                          <div
+                            className={`text-xs font-semibold ${
+                              active ? 'text-[#FFD580]' : 'text-[#F5F2EC]'
+                            }`}
+                          >
+                            {MODEL_PRESET_LABELS[key].name}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#A6A095]">
+                            {MODEL_PRESET_LABELS[key].desc}
+                          </div>
+                        </motion.button>
+                      </TiltSurface>
                     );
                   })}
                 </div>

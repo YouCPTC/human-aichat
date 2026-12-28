@@ -4,6 +4,7 @@ import {motion} from 'motion/react';
 import {FileMetadata} from '../types';
 import {formatBytes} from '../services/crypto';
 import {getFileBlob} from '../services/storage';
+import {TiltSurface} from './TiltSurface';
 
 interface FileTransferCardProps {
   file: FileMetadata;
@@ -57,13 +58,14 @@ export const FileTransferCard: React.FC<FileTransferCardProps> = ({
   })();
 
   return (
-    <motion.div
-      layout
-      initial={{opacity: 0, y: 8, scale: 0.98}}
-      animate={{opacity: 1, y: 0, scale: 1}}
-      transition={{duration: 0.22, ease: [0.16, 1, 0.3, 1]}}
-      className="w-full max-w-sm rounded-2xl border border-[#FFF5E1]/10 bg-[#1F1E1B] p-3.5"
-    >
+    <TiltSurface maxDeg={6} shiftPx={2.5} className="w-full max-w-sm rounded-2xl">
+      <motion.div
+        layout
+        initial={{opacity: 0, y: 8, scale: 0.98}}
+        animate={{opacity: 1, y: 0, scale: 1}}
+        transition={{duration: 0.22, ease: [0.16, 1, 0.3, 1]}}
+        className="w-full rounded-2xl border border-[#FFF5E1]/10 bg-[#1F1E1B] p-3.5"
+      >
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#2C2415] text-[#FFD580]">
           {file.status === 'completed' ? (
@@ -139,6 +141,7 @@ export const FileTransferCard: React.FC<FileTransferCardProps> = ({
           />
         </div>
       )}
-    </motion.div>
+      </motion.div>
+    </TiltSurface>
   );
 };

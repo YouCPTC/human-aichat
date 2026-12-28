@@ -1,0 +1,6 @@
+{
+  "name": "直连信使",
+  "description": "零配置、免账号的 P2P 加密通信与文件直传工具，输入对方 8 位短标识即可开始 Markdown 聊天。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

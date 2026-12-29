@@ -1,6 +1,7 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Check,
+  ChevronDown,
   Copy,
   Eye,
   EyeOff,
@@ -8,6 +9,7 @@ import {
   KeyRound,
   Menu,
   MessageSquare,
+  Plus,
   RefreshCw,
   Sliders,
   Sparkles,
@@ -26,6 +28,7 @@ import {
   FileTransferStatus,
   LocalIdentity,
   PeerSession,
+  SavedEndpoint,
   StunProbeSummary,
   UserChatParams,
 } from './types';
@@ -36,26 +39,32 @@ import {
   listMessagesByPeer,
   listSessions,
   loadDevSettings,
+  loadLastEndpointKey,
+  loadSavedEndpoints,
   putMessage,
   regenerateLocalIdentity,
   registerSlotOwnership,
   saveDevSettings,
+  saveLastEndpointKey,
+  saveSavedEndpoints,
   upsertSession,
 } from './services/storage';
 import {P2PEngine} from './services/p2pEngine';
 import {AboutSheet} from './components/AboutSheet';
+import {AmbientLightLayer} from './components/AmbientLightLayer';
 import {ChatParamsPopover} from './components/ChatParamsPopover';
 import {ChatWorkspace} from './components/ChatWorkspace';
 import {DevSettingsSheet} from './components/DevSettingsSheet';
+import {EndpointManagerModal} from './components/EndpointManagerModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {StatusIndicator} from './components/StatusIndicator';
-import {TiltSurface} from './components/TiltSurface';
 import {
   loadTiltPreferences,
   saveTiltPreferences,
   TiltPreferences,
   useDeviceTilt,
 } from './hooks/useDeviceTilt';
+import {useUiScale} from './hooks/useUiScale';
 
 const LONG_PRESS_MS = 5000;
 
@@ -80,14 +89,21 @@ export default function App() {
   const [remotePlaceholder, setRemotePlaceholder] = useState('');
   const [lastSentPlaceholder, setLastSentPlaceholder] = useState('');
 
-  // Spatial 3D tilt preference & hardware sensor
+  // UI scale (default 90% for crisp mobile efficiency) & damped gravity light / optional tilt
+  const {uiScale, setUiScale} = useUiScale();
   const [tiltPref, setTiltPref] = useState<TiltPreferences>(() => loadTiltPreferences());
   const {
     sensorSource: tiltSensorSource,
     needsGyroPermission,
     requestGyroPermission,
     recalibrate: recalibrateTilt,
+    subscribeMotion,
   } = useDeviceTilt(tiltPref);
+
+  // Persistent saved AI API keys (Chat-side)
+  const [savedEndpoints, setSavedEndpoints] = useState<SavedEndpoint[]>(() => loadSavedEndpoints());
+  const [endpointModalOpen, setEndpointModalOpen] = useState(false);
+  const [confirmRegenPending, setConfirmRegenPending] = useState(false);
 
   // Drawers / sheets / micro-UI state
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -104,7 +120,26 @@ export default function App() {
   const devSettingsRef = useRef<DevSettings>(devSettings);
   const userParamsRef = useRef<UserChatParams>(userParams);
   const toastTimerRef = useRef<number | null>(null);
+  const regenTimerRef = useRef<number | null>(null);
+  const autoRestoredRef = useRef<boolean>(false);
+  const sidebarKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileKeyInputRef = useRef<HTMLInputElement | null>(null);
   const tabUidRef = useRef<string>(`tab_${Math.random().toString(36).slice(2, 10)}`);
+
+  const isAiView = devSettings.unlocked && devSettings.viewRole === 'ai';
+
+  const endpointLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ep of savedEndpoints) {
+      map.set(ep.apiKey, ep.label);
+    }
+    return map;
+  }, [savedEndpoints]);
+
+  const activeEndpoint = useMemo(
+    () => (activePeerId ? savedEndpoints.find((ep) => ep.apiKey === activePeerId) ?? null : null),
+    [activePeerId, savedEndpoints]
+  );
 
   // Title 5-second long press refs
   const longPressTimerRef = useRef<number | null>(null);
@@ -131,6 +166,10 @@ export default function App() {
   useEffect(() => {
     saveTiltPreferences(tiltPref);
   }, [tiltPref]);
+
+  useEffect(() => {
+    saveSavedEndpoints(savedEndpoints);
+  }, [savedEndpoints]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -359,6 +398,28 @@ export default function App() {
           })
         );
       },
+      onIncomingPeerBound: (callerId) => {
+        void (async () => {
+          setActivePeerId(callerId);
+          setPeerInput(callerId);
+          setFriendlyError(null);
+          setRemotePlaceholder('');
+          setRemoteChatParams(null);
+          const history = await listMessagesByPeer(callerId);
+          setMessages(history);
+          const existing = (await listSessions()).find((s) => s.peerId === callerId);
+          await upsertSession({
+            peerId: callerId,
+            peerFingerprint: existing?.peerFingerprint,
+            verifiedAt: existing?.verifiedAt,
+            lastMessagePreview: existing?.lastMessagePreview || '新对话接入中',
+            lastActiveAt: Date.now(),
+            unreadCount: 0,
+          });
+          await refreshSessions();
+          showToast('收到对话端直连请求，自动接入中');
+        })();
+      },
       onStunProbeComplete: (summary) => {
         setStunSummary(summary);
         setProbingStun(false);
@@ -377,11 +438,27 @@ export default function App() {
     setProbingStun(true);
     void engine.probeStunServers();
 
+    // Auto-restore last used AI endpoint on Chat-side startup (zero re-entry!)
+    if (!autoRestoredRef.current) {
+      autoRestoredRef.current = true;
+      const inAiMode = devSettingsRef.current.unlocked && devSettingsRef.current.viewRole === 'ai';
+      const lastKey = loadLastEndpointKey();
+      if (!inAiMode && lastKey && isValidShortId(lastKey) && lastKey !== identity.shortId) {
+        void (async () => {
+          setPeerInput(lastKey);
+          setActivePeerId(lastKey);
+          const history = await listMessagesByPeer(lastKey);
+          setMessages(history);
+          await engine.connectToPeer(lastKey);
+        })();
+      }
+    }
+
     return () => {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [identity, appendLog, refreshSessions]);
+  }, [identity, appendLog, refreshSessions, showToast]);
 
   // Clear firewall warning if dev mode is hidden or toggle turned off
   useEffect(() => {
@@ -390,9 +467,32 @@ export default function App() {
     }
   }, [devSettings.unlocked, devSettings.firewallWarnEnabled]);
 
-  const handleConnectPeer = async (rawTarget?: string) => {
-    const normalized = normalizeShortId(rawTarget ?? peerInput);
-    if (!normalized) return;
+  const upsertSavedEndpointRecord = useCallback((apiKey: string, customLabel?: string) => {
+    setSavedEndpoints((prev) => {
+      const existing = prev.find((ep) => ep.apiKey === apiKey);
+      const nextLabel = customLabel?.trim() || existing?.label || `AI 助手 #${prev.length + 1}`;
+      const nextItem: SavedEndpoint = {
+        apiKey,
+        label: nextLabel,
+        lastUsedAt: Date.now(),
+      };
+      const rest = prev.filter((ep) => ep.apiKey !== apiKey);
+      return [nextItem, ...rest];
+    });
+    saveLastEndpointKey(apiKey);
+  }, []);
+
+  const handleConnectPeer = async (rawTarget?: string, customLabel?: string) => {
+    const candidate =
+      rawTarget ??
+      mobileKeyInputRef.current?.value ??
+      sidebarKeyInputRef.current?.value ??
+      peerInput;
+    const normalized = normalizeShortId(candidate);
+    if (!normalized) {
+      showToast('请先粘贴 AI 密钥');
+      return;
+    }
     if (!isValidShortId(normalized)) {
       showToast('请输入有效的连接密钥');
       return;
@@ -400,6 +500,10 @@ export default function App() {
     if (identity && normalized === identity.shortId) {
       showToast('不能连接自己的密钥，请粘贴对方的密钥');
       return;
+    }
+
+    if (!isAiView) {
+      upsertSavedEndpointRecord(normalized, customLabel);
     }
 
     setPeerInput(normalized);
@@ -424,6 +528,33 @@ export default function App() {
     await refreshSessions();
 
     await engineRef.current?.connectToPeer(normalized);
+  };
+
+  const handleAddEndpoint = (apiKey: string, label: string) => {
+    upsertSavedEndpointRecord(apiKey, label);
+    void handleConnectPeer(apiKey, label);
+    showToast(`已保存并连接「${label}」`);
+  };
+
+  const handleRenameEndpoint = (apiKey: string, label: string) => {
+    setSavedEndpoints((prev) =>
+      prev.map((ep) => (ep.apiKey === apiKey ? {...ep, label} : ep))
+    );
+    showToast('已更新密钥备注');
+  };
+
+  const handleDeleteEndpoint = (apiKey: string) => {
+    setSavedEndpoints((prev) => prev.filter((ep) => ep.apiKey !== apiKey));
+    if (loadLastEndpointKey() === apiKey) {
+      saveLastEndpointKey(null);
+    }
+    if (activePeerId === apiKey) {
+      engineRef.current?.disconnect(true);
+      setActivePeerId(null);
+      setPeerInput('');
+      setMessages([]);
+    }
+    showToast('已移除保存的 AI 密钥');
   };
 
   const handleDisconnect = () => {
@@ -455,7 +586,7 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(identity.shortId);
       setSidebarCopied(true);
-      showToast('已复制我的连接密钥');
+      showToast(isAiView ? '已复制本机固定 AI 密钥' : '已复制我的连接密钥');
       window.setTimeout(() => setSidebarCopied(false), 1800);
     } catch {
       showToast('复制失败，请手动选中复制');
@@ -464,6 +595,23 @@ export default function App() {
 
   const handleRegenerateMyToken = async () => {
     if (!identity) return;
+    if (!confirmRegenPending) {
+      setConfirmRegenPending(true);
+      showToast('再次点击确认更换固定密钥（旧密钥将失效）');
+      if (regenTimerRef.current !== null) {
+        window.clearTimeout(regenTimerRef.current);
+      }
+      regenTimerRef.current = window.setTimeout(() => {
+        setConfirmRegenPending(false);
+      }, 4200);
+      return;
+    }
+
+    setConfirmRegenPending(false);
+    if (regenTimerRef.current !== null) {
+      window.clearTimeout(regenTimerRef.current);
+      regenTimerRef.current = null;
+    }
     engineRef.current?.disconnect(true);
     setActivePeerId(null);
     setMessages([]);
@@ -570,8 +718,9 @@ export default function App() {
 
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-[#161513]">
-      {/* Brand Header (5s long press unlocks Developer Mode) */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#FFF5E1]/8 px-4">
+      {/* Brand Header (respects top status bar safe area; 5s long press unlocks Developer Mode) */}
+      <div className="pt-safe-top shrink-0 border-b border-[#FFF5E1]/8">
+        <div className="flex h-14 items-center justify-between px-4">
         <button
           type="button"
           onPointerDown={startTitleLongPress}
@@ -615,113 +764,186 @@ export default function App() {
         >
           <X className="h-5 w-5" />
         </button>
+        </div>
       </div>
 
-      {/* My API-Key Style Token */}
+      {/* Role-aware Key Card: AI View shows permanent fixed API Key; Chat View shows Saved AI Key Picker */}
       <div className="shrink-0 space-y-3 border-b border-[#FFF5E1]/8 p-4">
-        <TiltSurface maxDeg={7} shiftPx={2.5} depth={0.95} className="rounded-2xl">
-          <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#1E1D1A] p-3">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#A6A095]">
-              <KeyRound className="h-3.5 w-3.5 text-[#FFD580]" />
-              我的连接密钥
-            </span>
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => setRevealSidebarToken((v) => !v)}
-                aria-label={revealSidebarToken ? '隐藏密钥' : '显示完整密钥'}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#A6A095] hover:bg-white/6 hover:text-[#F5F2EC]"
-              >
-                {revealSidebarToken ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRegenerateMyToken()}
-                title="重新生成密钥"
-                aria-label="重新生成密钥"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#A6A095] hover:bg-white/6 hover:text-[#FFD580]"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
+        {isAiView ? (
+          <div className="rounded-2xl border border-[#FFD580]/20 bg-[#1E1D1A] p-3">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#FFD580]">
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>本机固定 AI 密钥</span>
+              </span>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setRevealSidebarToken((v) => !v)}
+                  aria-label={revealSidebarToken ? '隐藏密钥' : '显示完整密钥'}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[#A6A095] hover:bg-white/6 hover:text-[#F5F2EC]"
+                >
+                  {revealSidebarToken ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerateMyToken()}
+                  title={confirmRegenPending ? '再次点击确认重置' : '重新生成密钥'}
+                  aria-label="重新生成密钥"
+                  className={`flex h-7 items-center justify-center rounded-lg px-1.5 text-[10px] ${
+                    confirmRegenPending
+                      ? 'bg-[#F87171]/15 text-[#F87171]'
+                      : 'text-[#A6A095] hover:bg-white/6 hover:text-[#FFD580]'
+                  }`}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="mt-2 flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-[#F5F2EC]">
-              {identity
-                ? revealSidebarToken
-                  ? identity.shortId
-                  : maskApiToken(identity.shortId)
-                : '正在初始化…'}
-            </span>
-            <motion.button
-              type="button"
-              whileTap={{scale: 0.94}}
-              onClick={() => void handleCopyMyToken()}
-              className="flex h-8 items-center gap-1 rounded-xl bg-[#2C2415] px-2.5 text-xs font-medium text-[#FFD580] transition-colors hover:bg-[#3A2F1B] whitespace-nowrap shrink-0"
-            >
-              {sidebarCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{sidebarCopied ? '已复制' : '复制'}</span>
-            </motion.button>
-          </div>
-          </div>
-        </TiltSurface>
-
-        {/* Connect Form */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleConnectPeer();
-          }}
-          className="space-y-2"
-        >
-          <input
-            type="text"
-            value={peerInput}
-            onChange={(e) => setPeerInput(e.target.value)}
-            placeholder="输入对方密钥 (dl-live-...)"
-            className="min-h-[42px] w-full rounded-2xl border border-[#FFF5E1]/10 bg-[#121110] px-3.5 font-mono text-xs text-[#F5F2EC] placeholder:text-[#736E66] focus:border-[#FFD580]/55 focus:outline-none"
-          />
-          <div className="flex gap-2">
-            <motion.button
-              type="submit"
-              whileTap={{scale: 0.97}}
-              disabled={!peerInput.trim()}
-              className="min-h-[40px] flex-1 rounded-2xl bg-[#FFD580] px-4 text-xs font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0] disabled:opacity-40"
-            >
-              {status === 'connecting' ? '正在连接…' : '连接'}
-            </motion.button>
-            {status !== 'disconnected' && (
+            <div className="mt-2 flex items-center gap-2">
+              <span className="min-w-0 flex-1 select-all truncate font-mono text-xs text-[#F5F2EC]">
+                {identity
+                  ? revealSidebarToken
+                    ? identity.shortId
+                    : maskApiToken(identity.shortId)
+                  : '正在初始化…'}
+              </span>
               <motion.button
                 type="button"
-                whileTap={{scale: 0.95}}
-                onClick={handleDisconnect}
-                aria-label="断开连接"
-                className="flex min-h-[40px] w-11 items-center justify-center rounded-2xl border border-[#FFF5E1]/10 bg-[#23221F] text-[#A6A095] transition-colors hover:bg-[#2E2C28] hover:text-[#F87171]"
+                whileTap={{scale: 0.94}}
+                onClick={() => void handleCopyMyToken()}
+                className="flex h-8 items-center gap-1 rounded-xl bg-[#FFD580] px-2.5 text-xs font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0] whitespace-nowrap shrink-0"
               >
-                <Unplug className="h-4 w-4" />
+                {sidebarCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{sidebarCopied ? '已复制' : '复制'}</span>
               </motion.button>
-            )}
+            </div>
+
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[#A6A095]">
+              <span className="flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#4ADE80]" />
+                <span>自动监听中 · 对方填入即连</span>
+              </span>
+              {status !== 'disconnected' && (
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  className="text-[#F87171] hover:underline"
+                >
+                  断开
+                </button>
+              )}
+            </div>
           </div>
-        </form>
+        ) : (
+          <>
+            {/* Saved AI Key Picker Card */}
+            <div className="rounded-2xl border border-[#FFF5E1]/8 bg-[#1E1D1A] p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#A6A095]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#FFD580]" />
+                  <span>AI 连接密钥</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setEndpointModalOpen(true);
+                  }}
+                  className="text-[11px] font-medium text-[#FFD580] hover:underline"
+                >
+                  管理 ({savedEndpoints.length})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setEndpointModalOpen(true);
+                }}
+                className="mt-2 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[#FFF5E1]/10 bg-[#141312] px-3 py-2 text-left transition-colors hover:border-[#FFD580]/40"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-[#F5F2EC]">
+                    {activeEndpoint
+                      ? activeEndpoint.label
+                      : activePeerId
+                      ? maskApiToken(activePeerId)
+                      : '选择或添加 AI 密钥'}
+                  </div>
+                  {activeEndpoint && (
+                    <div className="truncate font-mono text-[10.5px] text-[#A6A095]">
+                      {maskApiToken(activeEndpoint.apiKey)}
+                    </div>
+                  )}
+                </div>
+                <ChevronDown className="h-4 w-4 shrink-0 text-[#A6A095]" />
+              </button>
+            </div>
+
+            {/* Quick Paste Connect Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const liveVal = sidebarKeyInputRef.current?.value ?? peerInput;
+                void handleConnectPeer(liveVal);
+              }}
+              className="space-y-2"
+            >
+              <input
+                ref={sidebarKeyInputRef}
+                type="text"
+                value={peerInput}
+                onChange={(e) => setPeerInput(e.target.value)}
+                onInput={(e) => setPeerInput(e.currentTarget.value)}
+                placeholder="粘贴新 AI 密钥 (dl-live-...)"
+                className="min-h-[42px] w-full rounded-2xl border border-[#FFF5E1]/10 bg-[#121110] px-3.5 font-mono text-xs text-[#F5F2EC] placeholder:text-[#736E66] focus:border-[#FFD580]/55 focus:outline-none"
+              />
+              <div className="flex gap-2">
+                <motion.button
+                  type="submit"
+                  whileTap={{scale: 0.97}}
+                  className="min-h-[40px] flex-1 rounded-2xl bg-[#FFD580] px-4 text-xs font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0]"
+                >
+                  {status === 'connecting' ? '正在呼叫…' : '保存并连接'}
+                </motion.button>
+                {status !== 'disconnected' && (
+                  <motion.button
+                    type="button"
+                    whileTap={{scale: 0.95}}
+                    onClick={handleDisconnect}
+                    aria-label="断开连接"
+                    className="flex min-h-[40px] w-11 items-center justify-center rounded-2xl border border-[#FFF5E1]/10 bg-[#23221F] text-[#A6A095] transition-colors hover:bg-[#2E2C28] hover:text-[#F87171]"
+                  >
+                    <Unplug className="h-4 w-4" />
+                  </motion.button>
+                )}
+              </div>
+            </form>
+          </>
+        )}
       </div>
 
       {/* Recent Local Conversations (IndexedDB) */}
       <div className="m3-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3 py-3">
-        <div className="px-2 pb-2 text-xs font-medium text-[#736E66]">本地历史对话</div>
+        <div className="px-2 pb-2 text-xs font-medium text-[#736E66]">
+          {isAiView ? '近期接入的对话' : '本地历史对话'}
+        </div>
         {sessions.length === 0 ? (
           <div className="px-2 py-6 text-center text-xs text-[#736E66]">
-            尚无对话记录，输入对方密钥即可开始
+            {isAiView ? '尚无接入记录，复制上方固定密钥给对方即可' : '尚无对话记录，填入 AI 密钥即可开始'}
           </div>
         ) : (
           <div className="space-y-1">
             {sessions.map((s) => {
               const active = s.peerId === activePeerId;
+              const customName = endpointLabelMap.get(s.peerId);
               return (
                 <motion.div
                   key={s.peerId}
@@ -749,8 +971,8 @@ export default function App() {
                     <MessageSquare className="h-4 w-4" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-xs font-medium text-[#F5F2EC]">
-                      {maskApiToken(s.peerId)}
+                    <div className="truncate text-xs font-medium text-[#F5F2EC]">
+                      {customName || maskApiToken(s.peerId)}
                     </div>
                     <div className="mt-0.5 truncate text-[11px] text-[#A6A095]">
                       {s.lastMessagePreview}
@@ -806,16 +1028,22 @@ export default function App() {
           className="flex min-h-[42px] w-full items-center gap-2.5 rounded-2xl px-3.5 text-xs font-medium text-[#A6A095] transition-colors hover:bg-white/5 hover:text-[#F5F2EC]"
         >
           <Info className="h-4 w-4" />
-          <span>关于直连信使</span>
+          <span>基本设置与关于</span>
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#111110] text-[#F5F2EC]">
+    <div className="relative flex h-[100dvh] w-full overflow-hidden bg-[#111110] text-[#F5F2EC]">
+      {/* Damped Gravity-Reactive Dynamic Light & Shadow Overlay (isolated GPU layer) */}
+      <AmbientLightLayer
+        enabled={tiltPref.ambientLightEnabled}
+        subscribeMotion={subscribeMotion}
+      />
+
       {/* Desktop Left Sidebar */}
-      <aside className="hidden w-[312px] shrink-0 border-r border-[#FFF5E1]/8 lg:block">
+      <aside className="hidden w-[300px] shrink-0 border-r border-[#FFF5E1]/8 lg:block">
         {renderSidebarContent()}
       </aside>
 
@@ -846,8 +1074,9 @@ export default function App() {
 
       {/* Main Chat Column */}
       <main className="flex min-w-0 flex-1 flex-col">
-        {/* Top App Bar (<= 56px compact height) */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#FFF5E1]/8 bg-[#141312]/90 px-3 backdrop-blur-md sm:px-5">
+        {/* Top App Bar with safe top inset below status bar / notch */}
+        <header className="pt-safe-top shrink-0 border-b border-[#FFF5E1]/8 bg-[#141312]/90 backdrop-blur-md">
+          <div className="flex h-14 items-center justify-between gap-3 px-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -876,16 +1105,36 @@ export default function App() {
               )}
             </button>
 
-            {/* Desktop Active Peer Title */}
+            {/* Desktop Active Endpoint Selector / AI View Title */}
             <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
-              <span className="truncate text-sm font-semibold text-[#F5F2EC]">
-                {activePeerId ? maskApiToken(activePeerId) : '新对话'}
-              </span>
-              {devSettings.unlocked && devSettings.viewRole === 'ai' && (
-                <span className="flex items-center gap-1 text-xs text-[#FFD580]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>AI 端视图</span>
-                </span>
+              {isAiView ? (
+                <>
+                  <span className="flex items-center gap-1.5 text-sm font-semibold text-[#FFD580]">
+                    <Sparkles className="h-4 w-4" />
+                    <span>AI 端待命</span>
+                  </span>
+                  {activePeerId && (
+                    <span className="truncate font-mono text-xs text-[#A6A095]">
+                      · 当前对话 {maskApiToken(activePeerId)}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEndpointModalOpen(true)}
+                  className="flex min-h-[36px] items-center gap-2 rounded-xl border border-[#FFF5E1]/10 bg-[#1B1A17] px-3 text-xs font-semibold text-[#F5F2EC] transition-colors hover:border-[#FFD580]/40"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FFD580]" />
+                  <span className="max-w-[200px] truncate">
+                    {activeEndpoint
+                      ? activeEndpoint.label
+                      : activePeerId
+                      ? maskApiToken(activePeerId)
+                      : '选择 AI 密钥'}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[#A6A095]" />
+                </button>
               )}
             </div>
           </div>
@@ -909,48 +1158,110 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAboutOpen(true)}
-              aria-label="关于"
+              aria-label="基本设置与关于"
               className="flex h-10 w-10 items-center justify-center rounded-2xl text-[#A6A095] transition-colors hover:bg-white/6 hover:text-[#F5F2EC] lg:hidden"
             >
               <Info className="h-4.5 w-4.5" />
             </button>
           </div>
+          </div>
         </header>
 
-        {/* Mobile Compact Connect Bar (Peer Key Input + Connect Button) */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleConnectPeer();
-          }}
-          className="flex shrink-0 items-center gap-2 border-b border-[#FFF5E1]/8 bg-[#161513] px-3 py-2 lg:hidden"
-        >
-          <input
-            type="text"
-            value={peerInput}
-            onChange={(e) => setPeerInput(e.target.value)}
-            placeholder="输入对方密钥 (dl-live-...)"
-            className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#FFF5E1]/10 bg-[#111110] px-3 font-mono text-xs text-[#F5F2EC] placeholder:text-[#736E66] focus:border-[#FFD580]/55 focus:outline-none"
-          />
-          <motion.button
-            type="submit"
-            whileTap={{scale: 0.95}}
-            disabled={!peerInput.trim()}
-            className="min-h-[40px] rounded-xl bg-[#FFD580] px-4 text-xs font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0] disabled:opacity-40 whitespace-nowrap shrink-0"
-          >
-            连接
-          </motion.button>
-          {status !== 'disconnected' && (
+        {/* Mobile Compact Bar: AI View shows fixed key copy; Chat View shows Saved Key Switcher or Quick Paste */}
+        {isAiView ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#FFF5E1]/8 bg-[#161513] px-3 py-2 lg:hidden">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#4ADE80]" />
+              <span className="truncate font-mono text-xs text-[#CFC8BC]">
+                {identity ? maskApiToken(identity.shortId) : '初始化中…'}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyMyToken()}
+                className="flex min-h-[34px] items-center gap-1 rounded-xl bg-[#FFD580] px-3 text-xs font-semibold text-[#1C1504] whitespace-nowrap"
+              >
+                {sidebarCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{sidebarCopied ? '已复制' : '复制 AI 密钥'}</span>
+              </button>
+              {status !== 'disconnected' && (
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  aria-label="断开"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#23221F] text-[#A6A095] hover:text-[#F87171]"
+                >
+                  <Unplug className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : savedEndpoints.length > 0 ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#FFF5E1]/8 bg-[#161513] px-3 py-2 lg:hidden">
             <button
               type="button"
-              onClick={handleDisconnect}
-              aria-label="断开"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#23221F] text-[#A6A095] hover:text-[#F87171]"
+              onClick={() => setEndpointModalOpen(true)}
+              className="flex min-h-[38px] min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-[#FFF5E1]/10 bg-[#111110] px-3 text-left"
             >
-              <Unplug className="h-4 w-4" />
+              <span className="flex min-w-0 items-center gap-2">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FFD580]" />
+                <span className="truncate text-xs font-medium text-[#F5F2EC]">
+                  {activeEndpoint
+                    ? activeEndpoint.label
+                    : activePeerId
+                    ? maskApiToken(activePeerId)
+                    : '选择已保存的 AI 密钥'}
+                </span>
+              </span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-[#A6A095]" />
             </button>
-          )}
-        </form>
+            <button
+              type="button"
+              onClick={() => setEndpointModalOpen(true)}
+              aria-label="管理或添加 AI 密钥"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2C2415] text-[#FFD580]"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            {status !== 'disconnected' && (
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                aria-label="断开"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#23221F] text-[#A6A095] hover:text-[#F87171]"
+              >
+                <Unplug className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const liveVal = mobileKeyInputRef.current?.value ?? peerInput;
+              void handleConnectPeer(liveVal);
+            }}
+            className="flex shrink-0 items-center gap-2 border-b border-[#FFF5E1]/8 bg-[#161513] px-3 py-2 lg:hidden"
+          >
+            <input
+              ref={mobileKeyInputRef}
+              type="text"
+              value={peerInput}
+              onChange={(e) => setPeerInput(e.target.value)}
+              onInput={(e) => setPeerInput(e.currentTarget.value)}
+              placeholder="粘贴 AI 密钥 (dl-live-...)"
+              className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#FFF5E1]/10 bg-[#111110] px-3 font-mono text-xs text-[#F5F2EC] placeholder:text-[#736E66] focus:border-[#FFD580]/55 focus:outline-none"
+            />
+            <motion.button
+              type="submit"
+              whileTap={{scale: 0.95}}
+              className="min-h-[40px] rounded-xl bg-[#FFD580] px-4 text-xs font-semibold text-[#1C1504] transition-colors hover:bg-[#FFE0A0] whitespace-nowrap shrink-0"
+            >
+              连接
+            </motion.button>
+          </form>
+        )}
 
         <OfflineIndicator />
 
@@ -960,8 +1271,11 @@ export default function App() {
           status={status}
           friendlyError={friendlyError}
           firewallWarning={firewallWarning}
-          viewRole={devSettings.unlocked ? devSettings.viewRole : 'user'}
+          viewRole={isAiView ? 'ai' : 'user'}
           messages={messages}
+          savedEndpoints={savedEndpoints}
+          activeEndpoint={activeEndpoint}
+          confirmRegenPending={confirmRegenPending}
           userParams={userParams}
           remoteChatParams={remoteChatParams}
           remoteParamsPulseKey={remoteParamsPulseKey}
@@ -973,15 +1287,30 @@ export default function App() {
           onSendFile={(f) => void handleSendFile(f)}
           onTogglePauseFile={(id) => engineRef.current?.togglePauseFile(id)}
           onOpenUserParams={() => setParamsOpen(true)}
+          onOpenEndpointManager={() => setEndpointModalOpen(true)}
+          onSelectEndpoint={(key) => void handleConnectPeer(key)}
           onCopyMyToken={() => void handleCopyMyToken()}
           onRegenerateMyToken={() => void handleRegenerateMyToken()}
           peerInputValue={peerInput}
           onPeerInputChange={setPeerInput}
-          onQuickConnect={() => void handleConnectPeer()}
+          onQuickConnect={(liveVal) => void handleConnectPeer(liveVal)}
         />
       </main>
 
       {/* Modals & Bottom Sheets */}
+      <EndpointManagerModal
+        open={endpointModalOpen}
+        onClose={() => setEndpointModalOpen(false)}
+        endpoints={savedEndpoints}
+        activePeerId={activePeerId}
+        status={status}
+        ownKey={identity?.shortId}
+        onSelectEndpoint={(key) => void handleConnectPeer(key)}
+        onAddEndpoint={handleAddEndpoint}
+        onRenameEndpoint={handleRenameEndpoint}
+        onDeleteEndpoint={handleDeleteEndpoint}
+      />
+
       <AboutSheet
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
@@ -989,13 +1318,18 @@ export default function App() {
         devUnlocked={devSettings.unlocked}
         onUnlockDev={unlockDeveloperMode}
         onOpenDevSettings={() => setDevSheetOpen(true)}
+        uiScale={uiScale}
+        onChangeUiScale={(next) => {
+          setUiScale(next);
+          showToast(`界面缩放已设为 ${Math.round(next * 100)}%`);
+        }}
         tiltPref={tiltPref}
         onChangeTiltPref={setTiltPref}
         tiltSensorSource={tiltSensorSource}
         needsGyroPermission={needsGyroPermission}
         onRequestGyroPermission={() => {
           void requestGyroPermission().then((ok) => {
-            showToast(ok ? '已启用设备陀螺仪立体倾斜' : '未获得陀螺仪权限，继续使用视角响应');
+            showToast(ok ? '已启用设备陀螺仪动态光影' : '未获得陀螺仪权限，继续使用视角响应');
           });
         }}
         onRecalibrateTilt={() => {

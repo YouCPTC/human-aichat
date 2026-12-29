@@ -212,7 +212,7 @@ export const DevSettingsSheet: React.FC<DevSettingsSheetProps> = ({
                       </p>
 
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <TiltSurface maxDeg={8.5} shiftPx={3.2} depth={0.95} className="rounded-2xl">
+                        <TiltSurface maxDeg={5.2} depth={0.95} className="select-none rounded-2xl">
                           <motion.button
                             type="button"
                             whileTap={{scale: 0.985}}
@@ -240,7 +240,7 @@ export const DevSettingsSheet: React.FC<DevSettingsSheetProps> = ({
                           </motion.button>
                         </TiltSurface>
 
-                        <TiltSurface maxDeg={8.5} shiftPx={3.2} depth={1.18} className="rounded-2xl">
+                        <TiltSurface maxDeg={5.2} depth={1.15} className="select-none rounded-2xl">
                           <motion.button
                             type="button"
                             whileTap={{scale: 0.985}}

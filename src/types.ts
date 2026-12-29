@@ -85,6 +85,12 @@ export interface ChatMessage {
   createdAt: number;
 }
 
+export interface SavedEndpoint {
+  apiKey: string;
+  label: string;
+  lastUsedAt: number;
+}
+
 export interface PeerSession {
   peerId: string;
   peerFingerprint?: string;

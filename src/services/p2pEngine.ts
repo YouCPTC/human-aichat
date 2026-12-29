@@ -11,6 +11,7 @@ import {
 } from '../types';
 import {
   computeFingerprintFromSpkiB64,
+  computeInboxTopic,
   computeSignalingTopic,
   normalizeShortId,
   signPayload,
@@ -82,6 +83,7 @@ export interface P2PEngineCallbacks {
   onStatusChange: (status: ConnectionStatus, friendlyError?: string | null) => void;
   onLog: (level: DevLogLevel, category: DevLogCategory, message: string) => void;
   onPeerVerified: (peerId: string, fingerprint: string) => void;
+  onIncomingPeerBound: (peerId: string) => void;
   onIncomingMessage: (message: ChatMessage) => void;
   onRemotePlaceholder: (text: string) => void;
   onRemoteChatParams: (params: UserChatParams) => void;
@@ -151,6 +153,7 @@ export class P2PEngine {
   private dc: RTCDataChannel | null = null;
   private activePeerId: string | null = null;
   private activeTopic: string | null = null;
+  private targetInboxTopic: string | null = null;
   private sessionNonce = '';
   private remoteNonce: string | null = null;
   private peerSpkiB64: string | null = null;
@@ -176,6 +179,10 @@ export class P2PEngine {
       (level, cat, msg) => this.callbacks.onLog(level, cat, msg)
     );
     window.addEventListener('online', this.handleNetworkOnline);
+    // Permanently subscribe to our own inbox topic so Chat clients only need our key to call us
+    void computeInboxTopic(identity.shortId).then((inbox) => {
+      this.signaling.setInboxTopic(inbox);
+    });
   }
 
   public updateSettings(next: DevSettings) {
@@ -392,27 +399,31 @@ export class P2PEngine {
     this.peerFingerprint = null;
     this.offerSent = false;
 
-    const topic = await computeSignalingTopic(this.identity.shortId, peerId);
+    const [topic, inbox] = await Promise.all([
+      computeSignalingTopic(this.identity.shortId, peerId),
+      computeInboxTopic(peerId),
+    ]);
     this.activeTopic = topic;
+    this.targetInboxTopic = inbox;
 
     this.setStatus('connecting', null);
     this.callbacks.onLog(
       'info',
       'ICE',
-      `发起连接目标 ${peerId}（模式: ${this.settings.routeMode}），共享主题哈希: ${topic}`
+      `单向呼叫目标 ${peerId}（模式: ${this.settings.routeMode}），共享主题哈希: ${topic}`
     );
 
     this.signaling.subscribe(topic);
-    await this.sendSignedSignal('hello');
+    await this.sendSignedSignal('hello', undefined, [inbox]);
 
-    // Broadcast hello periodically while connecting so both peers discover each other reliably
+    // Broadcast hello periodically to both pair topic and target's inbox while connecting
     this.helloTimer = window.setInterval(() => {
       if (this.status === 'connecting' && this.activePeerId === peerId) {
-        void this.sendSignedSignal('hello');
+        void this.sendSignedSignal('hello', undefined, this.targetInboxTopic ? [this.targetInboxTopic] : []);
       } else {
         this.clearHelloTimer();
       }
-    }, 2400);
+    }, 2200);
 
     // Human-friendly timeout if peer is offline or firewall blocks everything
     this.connectTimeoutTimer = window.setTimeout(() => {
@@ -433,7 +444,9 @@ export class P2PEngine {
     this.clearTimers();
     this.cleanupPeerConnectionOnly();
     this.signaling.unsubscribe();
+    this.activePeerId = null;
     this.activeTopic = null;
+    this.targetInboxTopic = null;
     this.setStatus('disconnected', null);
     this.callbacks.onLog('info', 'ICE', '已主动断开当前会话连接');
   }
@@ -486,7 +499,8 @@ export class P2PEngine {
 
   private async sendSignedSignal(
     type: SignalEnvelope['type'],
-    extra?: {sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit}
+    extra?: {sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit},
+    extraTopics: string[] = []
   ) {
     if (!this.activePeerId || !this.activeTopic) return;
     const packetId = `${this.identity.shortId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -507,7 +521,7 @@ export class P2PEngine {
       envelope.signature = await signPayload(this.identity.keyPair.privateKey, signText);
     }
 
-    this.signaling.publish(envelope);
+    this.signaling.publish(envelope, extraTopics);
   }
 
   private async verifyPeerEnvelope(envelope: SignalEnvelope): Promise<boolean> {
@@ -668,8 +682,46 @@ export class P2PEngine {
   }
 
   private async handleSignalEnvelope(envelope: SignalEnvelope) {
-    if (!this.activePeerId) return;
-    if (envelope.from !== this.activePeerId || envelope.to !== this.identity.shortId) return;
+    if (envelope.to !== this.identity.shortId || !envelope.from) return;
+
+    // One-way incoming call support:
+    // If a Chat client calls our fixed API key while we are idle (or disconnected/waiting),
+    // automatically verify & bind to the caller so AI-side needs ZERO key entry!
+    if (
+      envelope.type === 'hello' &&
+      (envelope.from !== this.activePeerId || !this.activeTopic || this.status === 'disconnected')
+    ) {
+      if (this.status === 'connected') {
+        this.callbacks.onLog('info', 'MQTT', `收到其他客户端 ${envelope.from} 的呼叫，当前会话忙碌`);
+        return;
+      }
+      const ok = await this.verifyPeerEnvelope(envelope);
+      if (!ok) return;
+
+      const callerId = normalizeShortId(envelope.from);
+      this.manualDisconnect = false;
+      this.cleanupPeerConnectionOnly();
+      this.clearTimers();
+
+      this.activePeerId = callerId;
+      this.sessionNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      this.remoteNonce = null;
+      this.offerSent = false;
+
+      const [topic, callerInbox] = await Promise.all([
+        computeSignalingTopic(this.identity.shortId, callerId),
+        computeInboxTopic(callerId),
+      ]);
+      this.activeTopic = topic;
+      this.targetInboxTopic = callerInbox;
+      this.signaling.subscribe(topic);
+
+      this.setStatus('connecting', null);
+      this.callbacks.onLog('success', 'MQTT', `收到来自 ${callerId} 的单向连接请求，自动接入握手`);
+      this.callbacks.onIncomingPeerBound(callerId);
+    }
+
+    if (!this.activePeerId || envelope.from !== this.activePeerId) return;
 
     if (envelope.type === 'bye') {
       this.callbacks.onLog('info', 'MQTT', `对方 ${envelope.from} 已断开连接`);
@@ -700,10 +752,13 @@ export class P2PEngine {
           await this.sendSignedSignal('offer', {sdp: offer});
         }
       } else {
-        // Reply immediately with hello so initiator knows we are online
         if (isNewPeerSession) {
           this.callbacks.onLog('info', 'ICE', `收到 ${envelope.from} 握手请求，回应公钥并等待 Offer`);
-          await this.sendSignedSignal('hello');
+          await this.sendSignedSignal(
+            'hello',
+            undefined,
+            this.targetInboxTopic ? [this.targetInboxTopic] : []
+          );
         }
       }
       return;

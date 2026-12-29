@@ -3,6 +3,7 @@ import {
   DevSettings,
   LocalIdentity,
   PeerSession,
+  SavedEndpoint,
   StoredIdentityRecord,
 } from '../types';
 import {
@@ -16,6 +17,8 @@ const DB_NAME = 'directlink_local_db';
 const DB_VERSION = 1;
 const DEV_SETTINGS_KEY = 'directlink_dev_settings_v1';
 const TAB_SLOT_KEY = 'directlink_tab_identity_slot';
+const SAVED_ENDPOINTS_KEY = 'directlink_saved_endpoints_v1';
+const LAST_ENDPOINT_KEY = 'directlink_last_endpoint_v1';
 
 export const DEFAULT_DEV_SETTINGS: DevSettings = {
   unlocked: false,
@@ -299,5 +302,47 @@ export function saveDevSettings(settings: DevSettings): void {
     localStorage.setItem(DEV_SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function loadSavedEndpoints(): SavedEndpoint[] {
+  try {
+    const raw = localStorage.getItem(SAVED_ENDPOINTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is SavedEndpoint => Boolean(item && typeof item.apiKey === 'string'))
+      .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedEndpoints(endpoints: SavedEndpoint[]): void {
+  try {
+    localStorage.setItem(SAVED_ENDPOINTS_KEY, JSON.stringify(endpoints));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLastEndpointKey(): string | null {
+  try {
+    return localStorage.getItem(LAST_ENDPOINT_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastEndpointKey(key: string | null): void {
+  try {
+    if (key) {
+      localStorage.setItem(LAST_ENDPOINT_KEY, key);
+    } else {
+      localStorage.removeItem(LAST_ENDPOINT_KEY);
+    }
+  } catch {
+    // ignore
   }
 }

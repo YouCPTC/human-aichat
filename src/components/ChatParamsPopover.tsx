@@ -86,10 +86,9 @@ export const ChatParamsPopover: React.FC<ChatParamsPopoverProps> = ({
                     return (
                       <TiltSurface
                         key={key}
-                        maxDeg={8.5}
-                        shiftPx={3}
+                        maxDeg={5.2}
                         depth={depth}
-                        className="rounded-2xl"
+                        className="select-none rounded-2xl"
                       >
                         <motion.button
                           type="button"

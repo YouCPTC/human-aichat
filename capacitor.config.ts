@@ -12,7 +12,9 @@ const config: CapacitorConfig = {
   android: {
     backgroundColor: '#111110',
     allowMixedContent: false,
-    captureInput: true,
+    // Keep native Chromium InputConnection enabled so Android IME composition,
+    // clipboard paste, text selection menus, and mid-string cursor editing work cleanly.
+    captureInput: false,
     webContentsDebuggingEnabled: false,
   },
 };

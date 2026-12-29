@@ -94,6 +94,18 @@ export async function computeSignalingTopic(idA: string, idB: string): Promise<s
   return `directlink/v1/${hashHex}`;
 }
 
+/**
+ * Computes a device's permanent personal inbox MQTT topic so a Chat client
+ * can initiate a P2P connection knowing ONLY the AI endpoint's API key.
+ */
+export async function computeInboxTopic(targetId: string): Promise<string> {
+  const normalized = normalizeShortId(targetId);
+  const encoded = new TextEncoder().encode(`directlink-inbox-v1:${normalized}`);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  const hashHex = toHex(digest).slice(0, 32);
+  return `directlink/inbox/v1/${hashHex}`;
+}
+
 export async function signPayload(privateKey: CryptoKey, payload: string): Promise<string> {
   const data = new TextEncoder().encode(payload);
   const sig = await crypto.subtle.sign(

@@ -29,6 +29,7 @@ export class SignalingTransport {
   private client: MqttClient | null = null;
   private localChannel: BroadcastChannel | null = null;
   private brokerIndex = 0;
+  private inboxTopic: string | null = null;
   private activeTopic: string | null = null;
   private seenPacketIds = new Set<string>();
   private onMessage: MessageHandler;
@@ -53,19 +54,34 @@ export class SignalingTransport {
     }
   };
 
+  private isSubscribedTopic(topic: string): boolean {
+    return topic === this.activeTopic || topic === this.inboxTopic;
+  }
+
   private initLocalChannel() {
     if (typeof BroadcastChannel === 'undefined') return;
     try {
       this.localChannel = new BroadcastChannel(LOCAL_CHANNEL_NAME);
       this.localChannel.onmessage = (evt) => {
-        const envelope = evt.data as SignalEnvelope | undefined;
-        if (envelope && envelope.topic === this.activeTopic) {
-          this.dispatchIncoming(envelope);
+        const msg = evt.data as {channelTopic?: string; envelope?: SignalEnvelope} | undefined;
+        if (msg?.envelope && msg.channelTopic && this.isSubscribedTopic(msg.channelTopic)) {
+          this.dispatchIncoming(msg.envelope);
         }
       };
     } catch {
       this.localChannel = null;
     }
+  }
+
+  private subscribeTopicOnMqtt(topic: string, label: string) {
+    if (!this.client || !this.mqttConnected) return;
+    this.client.subscribe(topic, {qos: 0}, (err) => {
+      if (err) {
+        this.log('warn', 'MQTT', `订阅${label}失败: ${err.message}`);
+      } else {
+        this.log('info', 'MQTT', `已订阅${label}: ${topic}`);
+      }
+    });
   }
 
   private connectBroker(index: number) {
@@ -97,7 +113,6 @@ export class SignalingTransport {
       });
       this.client = client;
 
-      // If primary broker fails to connect in 6s, automatically fail over to backup broker
       this.failoverTimer = window.setTimeout(() => {
         if (!this.mqttConnected && !this.destroyed) {
           this.log('warn', 'MQTT', `${broker.name} 响应超时，切换备用公共信令节点`);
@@ -110,14 +125,11 @@ export class SignalingTransport {
         this.mqttConnected = true;
         this.clearFailoverTimer();
         this.log('success', 'MQTT', `公共信令已连接: ${broker.name}`);
+        if (this.inboxTopic) {
+          this.subscribeTopicOnMqtt(this.inboxTopic, '本机监听主题');
+        }
         if (this.activeTopic) {
-          client.subscribe(this.activeTopic, {qos: 0}, (err) => {
-            if (err) {
-              this.log('warn', 'MQTT', `订阅哈希主题失败: ${err.message}`);
-            } else {
-              this.log('info', 'MQTT', `已订阅哈希主题: ${this.activeTopic}`);
-            }
-          });
+          this.subscribeTopicOnMqtt(this.activeTopic, '会话哈希主题');
         }
       });
 
@@ -138,7 +150,7 @@ export class SignalingTransport {
       });
 
       client.on('message', (topic, payload) => {
-        if (this.destroyed || topic !== this.activeTopic) return;
+        if (this.destroyed || !this.isSubscribedTopic(topic)) return;
         try {
           const parsed = JSON.parse(payload.toString()) as SignalEnvelope;
           this.dispatchIncoming(parsed);
@@ -173,6 +185,21 @@ export class SignalingTransport {
     this.onMessage(envelope);
   }
 
+  /**
+   * Permanent listener on this device's own API-key inbox topic so callers
+   * only need to enter this device's key to initiate a P2P handshake.
+   */
+  public setInboxTopic(topic: string) {
+    if (this.inboxTopic === topic) return;
+    if (this.inboxTopic && this.client && this.mqttConnected) {
+      this.client.unsubscribe(this.inboxTopic);
+    }
+    this.inboxTopic = topic;
+    if (this.client && this.mqttConnected) {
+      this.subscribeTopicOnMqtt(topic, '本机监听主题');
+    }
+  }
+
   public subscribe(topic: string) {
     if (this.activeTopic === topic) return;
     if (this.activeTopic && this.client && this.mqttConnected) {
@@ -180,13 +207,7 @@ export class SignalingTransport {
     }
     this.activeTopic = topic;
     if (this.client && this.mqttConnected) {
-      this.client.subscribe(topic, {qos: 0}, (err) => {
-        if (err) {
-          this.log('warn', 'MQTT', `订阅主题失败: ${err.message}`);
-        } else {
-          this.log('info', 'MQTT', `已订阅哈希主题: ${topic}`);
-        }
-      });
+      this.subscribeTopicOnMqtt(topic, '会话哈希主题');
     }
   }
 
@@ -197,25 +218,25 @@ export class SignalingTransport {
     this.activeTopic = null;
   }
 
-  public publish(envelope: SignalEnvelope) {
-    // Mark our own packet seen so local echo is ignored
+  public publish(envelope: SignalEnvelope, extraTopics: string[] = []) {
     this.seenPacketIds.add(envelope.packetId);
+    const targets = Array.from(new Set([envelope.topic, ...extraTopics].filter(Boolean)));
+    const serialized = JSON.stringify(envelope);
 
-    // 1. Broadcast on same-origin BroadcastChannel for instant cross-tab testing
-    if (this.localChannel) {
-      try {
-        this.localChannel.postMessage(envelope);
-      } catch {
-        // ignore
+    for (const channelTopic of targets) {
+      if (this.localChannel) {
+        try {
+          this.localChannel.postMessage({channelTopic, envelope});
+        } catch {
+          // ignore
+        }
       }
-    }
-
-    // 2. Publish over public MQTT broker for real cross-device / cross-network P2P
-    if (this.client && this.mqttConnected) {
-      try {
-        this.client.publish(envelope.topic, JSON.stringify(envelope), {qos: 0});
-      } catch {
-        // ignore transient publish error
+      if (this.client && this.mqttConnected) {
+        try {
+          this.client.publish(channelTopic, serialized, {qos: 0});
+        } catch {
+          // ignore transient publish error
+        }
       }
     }
   }

@@ -41,9 +41,11 @@ if (fs.existsSync(manifestPath)) {
   console.log('Verified AndroidManifest.xml permissions');
 }
 
-// 3. Configure Material Dark launch background (#111110), adaptive icon background (#191816), and status/nav bar colors
+// 3. Configure Material Dark launch background (#111110), readable dark selection menus, and status/nav bar insets
 const valuesDir = path.join(androidDir, 'app/src/main/res/values');
+const valuesV35Dir = path.join(androidDir, 'app/src/main/res/values-v35');
 fs.mkdirSync(valuesDir, {recursive: true});
+fs.mkdirSync(valuesV35Dir, {recursive: true});
 
 fs.writeFileSync(
   path.join(valuesDir, 'colors.xml'),
@@ -53,6 +55,8 @@ fs.writeFileSync(
     <color name="colorPrimaryDark">#111110</color>
     <color name="colorAccent">#FFD580</color>
     <color name="splashBackground">#111110</color>
+    <color name="actionModeBg">#282623</color>
+    <color name="textPrimaryDark">#F5F2EC</color>
 </resources>
 `,
   'utf8'
@@ -68,34 +72,123 @@ fs.writeFileSync(
   'utf8'
 );
 
+// Always use dark AppCompat theme (NOT DayNight) so long-press Cut/Copy/Paste action menus
+// never render black text on a dark background when the phone is in Light system mode.
 fs.writeFileSync(
   path.join(valuesDir, 'styles.xml'),
   `<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
+    <style name="AppTheme" parent="Theme.AppCompat">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:textColorPrimary">@color/textPrimaryDark</item>
     </style>
 
-    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:textColorPrimary">@color/textPrimaryDark</item>
+        <item name="actionModeBackground">@color/actionModeBg</item>
         <item name="android:windowBackground">@color/splashBackground</item>
         <item name="android:statusBarColor">@color/colorPrimaryDark</item>
         <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:fitsSystemWindows">true</item>
     </style>
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@color/splashBackground</item>
         <item name="android:statusBarColor">@color/colorPrimaryDark</item>
         <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>
 `,
   'utf8'
 );
-console.log('Applied Material Dark (#111110) Android theme & adaptive icon background');
+
+// Opt out of forced edge-to-edge overlap on Android 15 (API 35+) so top controls sit below the status bar
+fs.writeFileSync(
+  path.join(valuesV35Dir, 'styles.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:textColorPrimary">@color/textPrimaryDark</item>
+        <item name="actionModeBackground">@color/actionModeBg</item>
+        <item name="android:windowBackground">@color/splashBackground</item>
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:fitsSystemWindows">true</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>
+`,
+  'utf8'
+);
+
+// Patch MainActivity.java to enforce WindowInsets padding (status bar + cutout + nav bar + keyboard)
+// so top UI controls NEVER sit behind the Android status bar or notch on Android 15/16+.
+const mainActivityPath = path.join(
+  androidDir,
+  'app/src/main/java/com/directlink/p2p/MainActivity.java'
+);
+if (fs.existsSync(mainActivityPath)) {
+  fs.writeFileSync(
+    mainActivityPath,
+    `package com.directlink.p2p;
+
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.View;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        getWindow().setStatusBarColor(Color.parseColor("#111110"));
+        getWindow().setNavigationBarColor(Color.parseColor("#111110"));
+        WindowInsetsControllerCompat controller =
+            new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
+
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            content.setBackgroundColor(Color.parseColor("#111110"));
+            ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                        | WindowInsetsCompat.Type.displayCutout()
+                        | WindowInsetsCompat.Type.ime()
+                );
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsetsCompat.CONSUMED;
+            });
+        }
+    }
+}
+`,
+    'utf8'
+  );
+  console.log('Patched MainActivity.java with systemBars/displayCutout/IME WindowInsets handling');
+}
+console.log('Applied Material Dark (#111110) Android theme, readable selection menu, and status bar insets');
 
 // 4. Copy generated PWA PNG icons into Android mipmap launcher folders
 const icon512 = path.join(root, 'public/pwa-512x512.png');

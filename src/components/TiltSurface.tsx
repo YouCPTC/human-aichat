@@ -20,14 +20,14 @@ interface TiltSurfaceProps {
 export const TiltSurface: React.FC<TiltSurfaceProps> = ({
   children,
   className = '',
-  maxDeg = 7,
-  shiftPx = 3,
+  maxDeg = 4.2,
   depth = 1,
   glare = true,
 }) => {
+  // Keep rotation subtle so touch targets and text remain effortless to interact with
+  const clampedDeg = Math.min(5.2, maxDeg * 0.65 * depth);
   const style = {
-    '--card-max-deg': `${(maxDeg * depth).toFixed(2)}deg`,
-    '--card-shift-px': `${(shiftPx * depth).toFixed(2)}px`,
+    '--card-max-deg': `${clampedDeg.toFixed(2)}deg`,
   } as React.CSSProperties;
 
   return (

@@ -85,8 +85,18 @@ jobs:
           path: release-artifacts/DirectLink-Android.apk
           retention-days: 30
 
-      - name: Publish APK to GitHub Release (on v* tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish APK directly to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: latest
+          name: 直连信使 Android 最新版
+          body: |
+            点击下方 **DirectLink-Android.apk** 即可直接下载到安卓手机安装（无需解压）。
           files: release-artifacts/DirectLink-Android.apk
+          make_latest: true
+
+      - name: Write direct download link to summary
+        run: |
+          echo "## 📱 DirectLink Android APK 已编译完成" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "直接点击下载（无需解压）：[DirectLink-Android.apk](https://github.com/${{ github.repository }}/releases/download/latest/DirectLink-Android.apk)" >> "$GITHUB_STEP_SUMMARY"
